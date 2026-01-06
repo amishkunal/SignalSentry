@@ -1,0 +1,29 @@
+.DS_Store
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+.Python
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Local databases / runtime state
+*.sqlite
+*.db
+
+# ML artifacts (generated)
+backend/model/artifacts/*
+!backend/model/artifacts/.gitkeep
+
+# Generated datasets / reports
+data/*.csv
+data/incidents.json
+reports/*
+!reports/.gitkeep
+
+

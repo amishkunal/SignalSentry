@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SignalSentry</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <style>
+      body { font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto; margin: 24px; }
+      .row { display: flex; gap: 16px; flex-wrap: wrap; }
+      .card { border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px; }
+      .status { font-weight: 700; }
+      .status.normal { color: #0f766e; }
+      .status.anomaly { color: #b91c1c; }
+      table { border-collapse: collapse; width: 100%; }
+      th, td { border-bottom: 1px solid #eee; padding: 8px; text-align: left; font-size: 14px; }
+      th { background: #fafafa; }
+      code { background: #f3f4f6; padding: 2px 6px; border-radius: 6px; }
+    </style>
+  </head>
+  <body>
+    <h2>SignalSentry</h2>
+    <div class="row">
+      <div class="card" style="flex: 1; min-width: 520px;">
+        <div style="display:flex; justify-content: space-between; align-items:center;">
+          <div>
+            Status: <span id="status" class="status normal">NORMAL</span>
+            <span style="margin-left: 10px; color:#6b7280;">service:</span> <code id="service">checkout</code>
+          </div>
+          <div style="color:#6b7280;">websocket: <code id="ws">disconnected</code></div>
+        </div>
+        <canvas id="chart" height="120"></canvas>
+      </div>
+
+      <div class="card" style="width: 360px;">
+        <div style="font-weight:700; margin-bottom:8px;">Top contributing features</div>
+        <div id="topFeatures" style="color:#374151; font-size:14px;">(waiting for anomaly)</div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top: 16px;">
+      <div style="display:flex; justify-content: space-between; align-items:center;">
+        <div style="font-weight:700;">Last 20 alerts</div>
+        <button id="refresh" style="padding:6px 10px;">Refresh</button>
+      </div>
+      <div style="margin-top: 8px;">
+        <table>
+          <thead>
+            <tr>
+              <th>timestamp</th>
+              <th>service</th>
+              <th>score</th>
+              <th>top features</th>
+            </tr>
+          </thead>
+          <tbody id="alertsBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <script>
+      const elStatus = document.getElementById("status");
+      const elWs = document.getElementById("ws");
+      const elService = document.getElementById("service");
+      const elTop = document.getElementById("topFeatures");
+      const alertsBody = document.getElementById("alertsBody");
+
+      const labels = [];
+      const latency = [];
+      const score = [];
+
+      const ctx = document.getElementById("chart");
+      const chart = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels,
+          datasets: [
+            { label: "p95_latency", data: latency, borderColor: "#2563eb", yAxisID: "y" },
+            { label: "anomaly_score", data: score, borderColor: "#b91c1c", yAxisID: "y1" },
+          ],
+        },
+        options: {
+          responsive: true,
+          animation: false,
+          scales: {
+            y: { type: "linear", position: "left" },
+            y1: { type: "linear", position: "right", min: 0, max: 1, grid: { drawOnChartArea: false } },
+          },
+        },
+      });
+
+      function setStatus(isAnomaly) {
+        if (isAnomaly) {
+          elStatus.textContent = "ANOMALY";
+          elStatus.classList.remove("normal");
+          elStatus.classList.add("anomaly");
+        } else {
+          elStatus.textContent = "NORMAL";
+          elStatus.classList.remove("anomaly");
+          elStatus.classList.add("normal");
+        }
+      }
+
+      function renderTopFeatures(top) {
+        if (!top || top.length === 0) {
+          elTop.textContent = "(none)";
+          return;
+        }
+        elTop.innerHTML = top
+          .map(([name, frac]) => `<div><code>${name}</code> ${(100*frac).toFixed(1)}%</div>`)
+          .join("");
+      }
+
+      async function refreshAlerts() {
+        const res = await fetch("/alerts?limit=20");
+        const data = await res.json();
+        alertsBody.innerHTML = data.alerts
+          .map(a => {
+            const top = (a.top_features || []).map(([n,f]) => `${n} ${(100*f).toFixed(0)}%`).join(", ");
+            return `<tr><td>${a.timestamp}</td><td>${a.service}</td><td>${a.anomaly_score.toFixed(3)}</td><td>${top}</td></tr>`;
+          })
+          .join("");
+      }
+
+      document.getElementById("refresh").onclick = refreshAlerts;
+      refreshAlerts();
+
+      const wsProto = (location.protocol === "https:") ? "wss" : "ws";
+      const ws = new WebSocket(`${wsProto}://${location.host}/stream`);
+
+      ws.onopen = () => { elWs.textContent = "connected"; };
+      ws.onclose = () => { elWs.textContent = "disconnected"; };
+      ws.onerror = () => { elWs.textContent = "error"; };
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (!msg.event) return;
+        const e = msg.event;
+        const r = msg.result;
+        elService.textContent = e.service;
+
+        const t = e.timestamp.slice(11, 19);
+        labels.push(t);
+        latency.push(e.p95_latency);
+        score.push(r ? r.anomaly_score : 0);
+        if (labels.length > 120) { labels.shift(); latency.shift(); score.shift(); }
+        chart.update();
+
+        setStatus(r ? r.is_anomaly : false);
+        if (r && r.is_anomaly) renderTopFeatures(r.top_features);
+        if (msg.alert) refreshAlerts();
+      };
+    </script>
+  </body>
+</html>
+
+
+
